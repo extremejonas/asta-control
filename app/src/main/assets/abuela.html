@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Asta-Abuela</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
+  body{background:#070d18;color:#f8fafc;min-height:100dvh;display:flex;flex-direction:column}
+  #view-abuela{flex:1;display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}
+  #btn-sos{width:100%;max-width:340px;height:62dvh;min-height:290px;border-radius:36px;border:5px solid #fecaca;background:linear-gradient(155deg,#ef4444,#b91c1c);color:#fff;font-size:28px;font-weight:900;box-shadow:0 18px 50px rgba(239,68,68,.55);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+  #btn-sos:active{transform:scale(.96)}
+  #btn-sos.enviado{background:linear-gradient(155deg,#10b981,#047857);border-color:#a7f3d0;box-shadow:0 18px 45px rgba(16,185,129,.45)}
+  #view-jona{flex:1;display:none;flex-direction:column;padding:10px;gap:10px}
+  #alerta-banner{display:none;background:linear-gradient(135deg,#dc2626,#991b1b);border:2px solid #fecaca;border-radius:16px;padding:14px;text-align:center}
+  #map{flex:1;min-height:54dvh;border-radius:18px;border:1.5px solid #1e293b;overflow:hidden}
+  .card{background:#0f172a;border:1px solid #1e293b;border-radius:16px;padding:12px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+  .btn{border:none;border-radius:12px;padding:13px 10px;font-size:14px;font-weight:800;color:#fff;cursor:pointer;background:#1e293b}
+  .btn.pri{background:linear-gradient(135deg,#0284c7,#2563eb)}
+  .btn.ok{background:linear-gradient(135deg,#10b981,#059669)}
+  .pin-abuela{background:#ef4444;color:#fff;padding:5px 10px;border-radius:99px;font-weight:900;font-size:12px;border:2px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.6)}
+  .pin-hist{width:10px;height:10px;border-radius:50%;background:#38bdf8;border:2px solid #fff}
+</style>
+</head>
+<body>
+<div id="view-abuela">
+  <button id="btn-sos" onclick="tocarAyuda()">
+    <span style="font-size:74px;line-height:1">🚨</span>
+    <span id="sos-txt">PEDIR AYUDA<br>A JONA</span>
+  </button>
+  <div id="ab-sub" style="margin-top:18px;font-size:15px;color:#94a3b8;font-weight:700">Tocá el botón rojo si necesitás ayuda</div>
+</div>
+
+<div id="view-jona">
+  <div id="alerta-banner">
+    <div style="font-size:19px;font-weight:900">🚨 ¡TU ABUELA PIDIÓ AYUDA!</div>
+    <div id="alerta-sub" style="font-size:13px;margin:4px 0 10px">Tocó el botón de emergencia</div>
+    <button class="btn ok" style="width:100%" onclick="silenciarAlerta()">✅ Silenciar / Ya la atendí</button>
+  </div>
+  <div class="card">
+    <div id="jona-info" style="font-size:14px;font-weight:800;color:#7dd3fc">Buscando ubicación de tu abuela...</div>
+    <div id="jona-sub" style="font-size:12px;color:#94a3b8;margin-top:3px">Esperando primer reporte</div>
+    <div class="row">
+      <button class="btn pri" onclick="pedirUbicacionYa()">📍 Ubicar YA</button>
+      <button class="btn ok" onclick="abrirRutaAstaIA()">🚗 Ruta Asta-IA</button>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="centrarEnAbuela()">🎯 Centrar mapa</button>
+      <button class="btn" id="btn-hist" onclick="toggleRecorrido()">🧭 Recorrido</button>
+    </div>
+  </div>
+  <div id="map"></div>
+  <div id="hist-box" class="card" style="display:none;max-height:160px;overflow-y:auto;font-size:12px"></div>
+</div>
+
+<script>
+const ROL = (window.AstaNative && window.AstaNative.getRol) ? window.AstaNative.getRol() : 'jona';
+const SB_URL = (window.AstaNative && window.AstaNative.getSbUrl) ? window.AstaNative.getSbUrl().replace(/\/+$/,'') : '';
+const SB_KEY = (window.AstaNative && window.AstaNative.getSbKey) ? window.AstaNative.getSbKey() : '';
+let state = null, map = null, markerAbuela = null, histMarkers = [], showHist = false;
+
+async function sbGet() {
+  const r = await fetch(SB_URL + '/rest/v1/asta_familia_state?select=*&id=eq.99', {
+    headers: {'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY}
+  });
+  const arr = await r.json();
+  return (arr && arr[0] && arr[0].payload) ? JSON.parse(arr[0].payload) : null;
+}
+
+async function sbPatch(newState) {
+  await fetch(SB_URL + '/rest/v1/asta_familia_state?id=eq.99', {
+    method: 'PATCH',
+    headers: {'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json'},
+    body: JSON.stringify({ payload: JSON.stringify(newState), updated_at: new Date().toISOString() })
+  });
+}
+
+window.tocarAyuda = async function() {
+  const btn = document.getElementById('btn-sos');
+  const txt = document.getElementById('sos-txt');
+  const sub = document.getElementById('ab-sub');
+  btn.classList.add('enviado');
+  txt.textContent = '✅ ¡YA AVISAMOS A JONA!';
+  sub.textContent = 'Quedate tranquila que Jona ya ve dónde estás';
+  if (window.AstaNative && window.AstaNative.enviarAlertaAhora) {
+    window.AstaNative.enviarAlertaAhora();
+  }
+  try {
+    const st = (await sbGet()) || {};
+    st.alerta = { activo: true, id: 'al_' + Date.now(), lat: (st.ubicacion||{}).lat || -34.50934, lng: (st.ubicacion||{}).lng || -58.66457, ts: Date.now()/1000 };
+    await sbPatch(st);
+  } catch(e) {}
+  setTimeout(() => {
+    btn.classList.remove('enviado');
+    txt.textContent = 'PEDIR AYUDA A JONA';
+    sub.textContent = 'Tocá el botón rojo si necesitás ayuda';
+  }, 9000);
+};
+
+function initMap() {
+  if (map) return;
+  map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    center: [-58.6645787, -34.5093424],
+    zoom: 15
+  });
+}
+
+window.centrarEnAbuela = function() {
+  if (!map || !state || !state.ubicacion) return;
+  map.flyTo({ center: [state.ubicacion.lng, state.ubicacion.lat], zoom: 16, essential: true });
+};
+
+window.pedirUbicacionYa = async function() {
+  document.getElementById('jona-sub').textContent = '⏳ Pidiendo ubicación fresca en silencio...';
+  try {
+    const st = (await sbGet()) || state || {};
+    st.pedir_gps = true;
+    st.pedir_gps_ts = Date.now() / 1000;
+    await sbPatch(st);
+  } catch(e) {}
+};
+
+window.silenciarAlerta = async function() {
+  if (window.AstaNative && window.AstaNative.silenciarAlertaJona) window.AstaNative.silenciarAlertaJona();
+  try {
+    const st = (await sbGet()) || state || {};
+    if (st.alerta) st.alerta.activo = false;
+    await sbPatch(st);
+    document.getElementById('alerta-banner').style.display = 'none';
+  } catch(e) {}
+};
+
+window.abrirRutaAstaIA = function() {
+  if (!state || !state.ubicacion) return;
+  const u = 'https://extremejonas.github.io/habitacion/?destino_lat=' + state.ubicacion.lat + '&destino_lng=' + state.ubicacion.lng + '&nombre=Abuela';
+  if (window.AstaNative && window.AstaNative.abrirUrlExterna) window.AstaNative.abrirUrlExterna(u);
+  else window.open(u, '_blank');
+};
+
+window.toggleRecorrido = function() {
+  showHist = !showHist;
+  document.getElementById('hist-box').style.display = showHist ? 'block' : 'none';
+  pintarRecorrido();
+};
+
+function pintarRecorrido() {
+  histMarkers.forEach(m => m.remove());
+  histMarkers = [];
+  const box = document.getElementById('hist-box');
+  box.textContent = '';
+  if (!showHist || !state || !Array.isArray(state.historial)) return;
+  state.historial.slice().reverse().forEach((pt, idx) => {
+    const dt = new Date((pt.ts || 0) * 1000);
+    const hr = dt.toLocaleTimeString('es-AR', {hour:'2-digit', minute:'2-digit'});
+    const div = document.createElement('div');
+    div.style.cssText = 'padding:4px 0;border-bottom:1px solid #1e293b;cursor:pointer';
+    div.textContent = (idx + 1) + '. ' + hr + ' hs · ' + pt.lat.toFixed(5) + ', ' + pt.lng.toFixed(5) + ' (🔋' + (pt.bat||'?') + '%)';
+    div.onclick = () => { if (map) map.flyTo({ center: [pt.lng, pt.lat], zoom: 16 }); };
+    box.appendChild(div);
+    if (map) {
+      const el = document.createElement('div');
+      el.className = 'pin-hist';
+      histMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([pt.lng, pt.lat]).addTo(map));
+    }
+  });
+}
+
+async function pollJona() {
+  try {
+    const st = await sbGet();
+    if (!st) return;
+    const primera = !state;
+    const oldTs = state && state.ubicacion ? state.ubicacion.ts : 0;
+    state = st;
+    const u = st.ubicacion || {};
+    const mins = u.ts ? Math.max(0, Math.round((Date.now()/1000 - u.ts)/60)) : 999;
+    document.getElementById('jona-info').textContent = '👵 Abuela · 🔋 ' + (u.bat || '?') + '% · Precisión ~' + (u.precision || '?') + 'm';
+    document.getElementById('jona-sub').textContent = u.ts ? ('Último punto hace ' + mins + ' min') : 'Sin señal GPS todavía';
+    if (map && u.lat && u.lng) {
+      if (!markerAbuela) {
+        const el = document.createElement('div');
+        el.className = 'pin-abuela';
+        el.textContent = '👵 Abuela (' + (u.bat||'?') + '%)';
+        markerAbuela = new maplibregl.Marker({ element: el }).setLngLat([u.lng, u.lat]).addTo(map);
+      } else {
+        markerAbuela.setLngLat([u.lng, u.lat]);
+        markerAbuela.getElement().textContent = '👵 Abuela (' + (u.bat||'?') + '%)';
+      }
+      if (primera || (u.ts && u.ts > oldTs)) map.flyTo({ center: [u.lng, u.lat], zoom: 16 });
+    }
+    const al = st.alerta || {};
+    document.getElementById('alerta-banner').style.display = al.activo ? 'block' : 'none';
+    if (showHist) pintarRecorrido();
+  } catch(e) {}
+}
+
+if (ROL === 'abuela') {
+  document.getElementById('view-abuela').style.display = 'flex';
+} else {
+  document.getElementById('view-jona').style.display = 'flex';
+  initMap();
+  pollJona();
+  setInterval(pollJona, 3500);
+}
+</script>
+</body>
+</html>
