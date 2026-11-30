@@ -138,7 +138,7 @@ class ControlMediaService : Service() {
             .addAction(playIcon, playLabel, buildPending(ACT_PLAY_PAUSE, 2))
             .addAction(android.R.drawable.ic_media_ff, "+10s", buildPending(ACT_FWD_10, 3))
             .addAction(android.R.drawable.ic_media_next, "+85s Intro", buildPending(ACT_SKIP_85, 4))
-            .addAction(android.R.drawable.ic_menu_forward, "Sig Cap", buildPending(ACT_NEXT_EP, 5))
+            .addAction(android.R.drawable.ic_media_next, "Sig Cap", buildPending(ACT_NEXT_EP, 5))
             .setStyle(style)
             .build()
     }
