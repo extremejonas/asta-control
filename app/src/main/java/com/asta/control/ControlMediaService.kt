@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.*
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.*
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -19,20 +22,22 @@ import kotlin.concurrent.thread
 class ControlMediaService : Service() {
 
     companion object {
-        const val CH_ID = "asta_control_media_v1"
+        const val CH_ID = "asta_control_media_v2"
         const val NOTIF_ID = 4713
         const val ACT_PLAY_PAUSE = "com.asta.control.PLAY_PAUSE"
         const val ACT_BACK_10 = "com.asta.control.BACK_10"
         const val ACT_FWD_10 = "com.asta.control.FWD_10"
         const val ACT_SKIP_85 = "com.asta.control.SKIP_85"
         const val ACT_NEXT_EP = "com.asta.control.NEXT_EP"
-        const val ACT_STOP = "com.asta.control.STOP"
 
         var baseUrl = "https://desktop-0eej0k6.tailff0761.ts.net"
         var pin = "4713"
+        var instance: ControlMediaService? = null
     }
 
     private lateinit var mediaSession: MediaSessionCompat
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var silentTrack: AudioTrack? = null
     private var artBitmap: Bitmap? = null
     private var running = true
     private var curTitle = "Asta-Control · PC Pieza"
@@ -43,18 +48,63 @@ class ControlMediaService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
+        acquireWakeLock()
         createChannel()
         artBitmap = buildCoverBitmap()
         initMediaSession()
         startFgNotification()
+        startSilentAudioKeepAlive()
         startPollingLoop()
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AstaControl::MediaLock").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun startSilentAudioKeepAlive() {
+        thread {
+            try {
+                val sampleRate = 8000
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(1600)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val fmt = AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+                val track = AudioTrack(attrs, fmt, minBuf, AudioTrack.MODE_STREAM, 0)
+                track.setVolume(0.0f)
+                track.play()
+                silentTrack = track
+                val zeros = ByteArray(minBuf)
+                while (running) {
+                    track.write(zeros, 0, zeros.size)
+                    Thread.sleep(180)
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(CH_ID, "Asta-Control Reproductor PC", NotificationManager.IMPORTANCE_LOW)
-            ch.description = "Controles de serie y volumen en pantalla de bloqueo"
+            ch.description = "Controles fijos en barra de Wi-Fi y pantalla de bloqueo"
             ch.setShowBadge(false)
+            ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(ch)
         }
@@ -67,11 +117,6 @@ class ControlMediaService : Service() {
         p.shader = LinearGradient(0f, 0f, 600f, 340f, Color.parseColor("#08101d"), Color.parseColor("#13233d"), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, 600f, 340f, p)
         p.shader = null
-        p.color = Color.parseColor("#1e3a5f")
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 4f
-        c.drawRoundRect(RectF(16f, 16f, 584f, 324f), 28f, 28f, p)
-        p.style = Paint.Style.FILL
         p.color = Color.parseColor("#38bdf8")
         p.textSize = 96f
         p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -83,7 +128,7 @@ class ControlMediaService : Service() {
         c.drawText("ASTA-CONTROL", 175f, 155f, p)
         p.color = Color.parseColor("#38bdf8")
         p.textSize = 24f
-        c.drawText("PC · PROYECTOR · MARATON NEXT", 175f, 195f, p)
+        c.drawText("PC · PROYECTOR · MARATON v2", 175f, 195f, p)
         return bmp
     }
 
@@ -132,6 +177,8 @@ class ControlMediaService : Service() {
             .setSubText("Asta-Control")
             .setContentIntent(contentPi)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_media_rew, "-10s", buildPending(ACT_BACK_10, 1))
@@ -144,6 +191,7 @@ class ControlMediaService : Service() {
     }
 
     private fun updateMediaSessionAndNotif() {
+        if (!mediaSession.isActive) mediaSession.isActive = true
         val durMs = if (durSec > 0) durSec * 1000L else 1440_000L
         val curMs = (curSec * 1000L).coerceIn(0L, durMs)
 
@@ -157,6 +205,7 @@ class ControlMediaService : Service() {
             .build()
         mediaSession.setMetadata(meta)
 
+        // Mantener siempre STATE_PLAYING o STATE_PAUSED activo con custom actions fijas en One UI
         val stCode = if (isPaused) PlaybackStateCompat.STATE_PAUSED else PlaybackStateCompat.STATE_PLAYING
         val actions = PlaybackStateCompat.ACTION_PLAY or
                 PlaybackStateCompat.ACTION_PAUSE or
@@ -248,13 +297,13 @@ class ControlMediaService : Service() {
                             curSub = (if (isPaused) "⏸ En Pausa" else "▶ En Proyector") + " · Vol $vol%"
                         } else {
                             curTitle = "Asta-Control · PC Pieza"
-                            curSub = "Control Multimedia Activo · Vol $vol%"
+                            curSub = "Control Remoto Listo · Vol $vol%"
                         }
                         Handler(Looper.getMainLooper()).post { updateMediaSessionAndNotif() }
                     }
                     conn.disconnect()
                 } catch (_: Exception) {}
-                Thread.sleep(2400)
+                Thread.sleep(2200)
             }
         }
     }
@@ -266,18 +315,16 @@ class ControlMediaService : Service() {
             ACT_FWD_10 -> sendPcCmd("fwd")
             ACT_SKIP_85 -> sendPcCmd("skip85")
             ACT_NEXT_EP -> sendPcCmd("next")
-            ACT_STOP -> {
-                running = false
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return START_NOT_STICKY
-            }
         }
+        Handler(Looper.getMainLooper()).post { updateMediaSessionAndNotif() }
         return START_STICKY
     }
 
     override fun onDestroy() {
         running = false
+        instance = null
+        try { silentTrack?.stop(); silentTrack?.release() } catch (_: Exception) {}
+        try { wakeLock?.release() } catch (_: Exception) {}
         try { mediaSession.release() } catch (_: Exception) {}
         super.onDestroy()
     }

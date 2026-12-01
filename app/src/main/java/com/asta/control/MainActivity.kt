@@ -2,11 +2,15 @@ package com.asta.control
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.webkit.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -17,7 +21,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private val pcUrl = "https://desktop-0eej0k6.tailff0761.ts.net/control"
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint("SetJavaScriptEnabled", "BatteryLife")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.parseColor("#0d192b")
@@ -29,11 +33,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                val bi = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(bi)
+            }
+        } catch (_: Exception) {}
+
         startMediaService()
 
         web = WebView(this)
         setContentView(web)
-
         web.setBackgroundColor(Color.parseColor("#08101d"))
         web.settings.apply {
             javaScriptEnabled = true
@@ -45,14 +58,18 @@ class MainActivity : AppCompatActivity() {
         web.addJavascriptInterface(object {
             @JavascriptInterface
             fun updateMediaState(title: String, paused: Boolean, cur: Int, dur: Int, vol: Int) {
-                val i = Intent(this@MainActivity, ControlMediaService::class.java)
-                startService(i)
+                ControlMediaService.instance?.updateFromJs(title, paused, cur, dur, vol)
             }
         }, "AndroidControl")
 
         web.webViewClient = WebViewClient()
         web.webChromeClient = WebChromeClient()
         web.loadUrl(pcUrl)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        startMediaService()
     }
 
     private fun startMediaService() {
