@@ -99,7 +99,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        camNative = CamNativeView(this) { allowWebCam = true; selectTab(1); showWeb(camWebUrl) }.apply {
+        camNative = CamNativeView(this, { allowWebCam = true; selectTab(1); showWeb(camWebUrl) }) { full -> bar.visibility = if (full) View.GONE else View.VISIBLE }.apply {
             visibility = View.GONE; layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
         body.addView(web); body.addView(camNative); root.addView(body); setContentView(root)
