@@ -52,7 +52,7 @@ class CamNativeView(
     private val statusTxt: TextView
     private val recTxt: TextView
     private val presetsRow: LinearLayout
-    private val panelBottom: LinearLayout
+    private val panelBottom = LinearLayout(context)
     private val btnFull: Button
     private val mainH = Handler(Looper.getMainLooper())
     private var quality = "hd"
@@ -151,7 +151,7 @@ class CamNativeView(
         }
         stage.setOnTouchListener(onTouch); addView(stage)
 
-        panelBottom = LinearLayout(context).apply {
+        panelBottom.apply {
             orientation = VERTICAL; setBackgroundColor(Color.parseColor("#0d192b")); setPadding(dp(6), dp(6), dp(4), dp(6))
         }
         val preWrap = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(5)) }
